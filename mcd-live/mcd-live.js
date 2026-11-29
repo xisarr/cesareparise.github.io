@@ -9,8 +9,8 @@ import {MovieAudioOutput,DelayedVideoPreview} from './playback-timing.js?v=playb
 import {listExampleMovies,isExampleMovieName,exampleMovieLabel,exampleMovieURL} from './example-movies.js?v=example-catalogue-18';
 import {parseYouTubeURL,youtubeSupport,acquireYouTubeTab} from './youtube-input.js?v=youtube-capture-15';
 import {YouTubePlayer} from './youtube-player.js?v=youtube-capture-15';
-import {createModelInspector} from './mcd-model-inspector.js?v=model-inspector-18';
-const INTERFACE_VERSION='model-inspector-18';
+import {createModelInspector} from './mcd-model-inspector.js?v=model-inspector-20';
+const INTERFACE_VERSION='model-inspector-20';
 import {chooseProcessingFrame} from './frame-scheduler.js?v=fast-engine-9';
 const CUT_SENSITIVITY=50;
 const $=id=>document.getElementById(id);

@@ -159,7 +159,11 @@ function makeKernel(evaluate) {
     return {x, y: evaluate(x)};
   });
   const peak = Math.max(...points.map(point => Math.abs(point.y)));
-  return {points: points.map(({x, y}) => ({x, y: y / peak})), evaluate, peak};
+  const normalised = points.map(({x, y}) => ({x, y: y / peak}));
+  // End the display window after the final lobe falls below 2% of peak.
+  const lastActive = normalised.findLastIndex(point => Math.abs(point.y) > 0.02);
+  const tail = normalised[Math.min(lastActive + 1, normalised.length - 1)].x;
+  return {points: normalised, evaluate, peak, tail};
 }
 const KERNELS = Object.freeze({
   fast: makeKernel(x => earlyKernel(6, x)),
@@ -277,30 +281,255 @@ function createPlot(svg, kind, colour) {
 }
 
 
+// Analytical continuous-time filter magnitudes. The early transfer is
+// tau * [(1 + s*tau)^-(n+1) - (1 + s*tau)^-(n+3)], n = 6 or 9.
+// Both early curves share the Fast filter's peak as their normalising gain;
+// the late two-pole filter is normalised by its DC gain, tauAV.
+const FREQUENCY_FAST_PEAK_X = frequencyPeakX(6);
+const FREQUENCY_SLOW_PEAK_X = frequencyPeakX(9);
+const FREQUENCY_LATE_CORNER_X = Math.sqrt(Math.sqrt(2) - 1);
+const FREQUENCY_FAST_PEAK_GAIN = frequencyEarlyGain(6, FREQUENCY_FAST_PEAK_X);
+
+function frequencyPeakX(n) {
+  const b = 4 * n + 6;
+  return Math.sqrt(8 / (b + Math.sqrt(b * b + 16 * (n + 1))));
+}
+
+function frequencyEarlyGain(n, x) {
+  return x * Math.hypot(x, 2) / (1 + x * x) ** ((n + 3) / 2);
+}
+
+function frequencyMagnitude(kind, n, frequencyHz, tauMs) {
+  const x = 2 * Math.PI * frequencyHz * tauMs / 1000;
+  return kind === 'late' ? 1 / (1 + x * x)
+    : frequencyEarlyGain(n, x) / FREQUENCY_FAST_PEAK_GAIN;
+}
+
+function frequencyNiceBound(value, roundUp) {
+  const power = 10 ** Math.floor(Math.log10(value));
+  const fraction = value / power;
+  const steps = roundUp ? [1, 2, 5, 10] : [10, 5, 2, 1];
+  const step = steps.find(n => roundUp ? n >= fraction * (1 - 1e-12)
+    : n <= fraction * (1 + 1e-12));
+  return step * power;
+}
+
+function frequencyRange(vMs, aMs, lateMs) {
+  if (![vMs, aMs, lateMs].every(value => Number.isFinite(value) && value > 0)) {
+    return {min: 0.05, max: 100};
+  }
+  const features = [
+    FREQUENCY_FAST_PEAK_X / (2 * Math.PI * vMs / 1000),
+    FREQUENCY_SLOW_PEAK_X / (2 * Math.PI * vMs / 1000),
+    FREQUENCY_FAST_PEAK_X / (2 * Math.PI * aMs / 1000),
+    FREQUENCY_SLOW_PEAK_X / (2 * Math.PI * aMs / 1000),
+    FREQUENCY_LATE_CORNER_X / (2 * Math.PI * lateMs / 1000)
+  ];
+  const low = Math.min(...features) / 10;
+  const high = Math.max(...features) * 10;
+  return {
+    min: low < 0.05 ? frequencyNiceBound(low, false) : 0.05,
+    max: high > 100 ? frequencyNiceBound(high, true) : 100
+  };
+}
+
+function frequencyTickText(value) {
+  return String(Number(value.toPrecision(6)));
+}
+
+function frequencyTicks(range, geometry) {
+  const logMin = Math.log10(range.min);
+  const logSpan = Math.log10(range.max) - logMin;
+  const values = [range.min, range.max];
+  for (let exponent = Math.floor(logMin); exponent <= Math.ceil(Math.log10(range.max)); exponent++) {
+    for (const mantissa of [1, 2, 5]) {
+      const value = mantissa * 10 ** exponent;
+      if (value > range.min * (1 + 1e-10) && value < range.max * (1 - 1e-10)) values.push(value);
+    }
+  }
+  const candidates = values.sort((a, b) => a - b).map(value => {
+    const text = frequencyTickText(value);
+    return {value, text, x: geometry.left + (Math.log10(value) - logMin) / logSpan * geometry.width,
+      labelWidth: Math.max(7, text.length * 6.2), showLabel: false};
+  });
+  // Keep both bounds, favour decades, and use the same 1/2/5 grid for all
+  // modalities. Only the labels are thinned when the column becomes narrow.
+  const selected = [candidates[0], candidates[candidates.length - 1]];
+  selected.forEach(tick => {tick.showLabel = true;});
+  const middle = candidates.slice(1, -1);
+  const priority = middle.filter(tick => Math.abs(Math.log10(tick.value) - Math.round(Math.log10(tick.value))) < 1e-8)
+    .concat(middle.filter(tick => Math.abs(Math.log10(tick.value) - Math.round(Math.log10(tick.value))) >= 1e-8));
+  for (const tick of priority) {
+    if (selected.every(other => Math.abs(tick.x - other.x) >= Math.max(30, (tick.labelWidth + other.labelWidth) / 2 + 7))) {
+      tick.showLabel = true;
+      selected.push(tick);
+    }
+  }
+  return candidates;
+}
+
+function createFrequencyPlot(svg, kind, colour) {
+  const H = 150, left = 52, right = 16, bottom = 34;
+  const orders = kind === 'late' ? [null] : [6, 9];
+  let previousWidth = 0, previousMin = null, previousMax = null, previousTau = null;
+  let geometry, tickGroup, paths, frequencySamples;
+  let tickNodes = [];
+
+  function layout(W) {
+    const top = 28;
+    geometry = {left, top, width: W - left - right, height: H - top - bottom, logYMin: -3, logYMax: Math.log10(1.12)};
+    const {width, height, logYMin, logYMax} = geometry;
+    svg.replaceChildren();
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    tickGroup = svgEl('g', {class: 'frequency-ticks'});
+    svg.appendChild(tickGroup);
+    tickNodes = [];
+    for (const value of [1, 0.1, 0.01, 0.001]) {
+      const y = top + (logYMax - Math.log10(value)) / (logYMax - logYMin) * height;
+      svg.appendChild(svgEl('line', {x1: left, y1: y, x2: left + width, y2: y,
+        class: 'grid'}));
+      svg.appendChild(svgEl('text', {x: left - 8, y: y + 4, 'text-anchor': 'end'}, String(value)));
+    }
+    svg.appendChild(svgEl('line', {x1: left, y1: top, x2: left, y2: top + height, class: 'axis'}));
+    svg.appendChild(svgEl('line', {x1: left, y1: top + height, x2: left + width, y2: top + height, class: 'axis'}));
+    svg.appendChild(svgEl('text', {x: left + width / 2, y: H - 3, 'text-anchor': 'middle'}, 'Temporal frequency (Hz)'));
+    svg.appendChild(svgEl('text', {x: 12, y: top + height / 2,
+      transform: `rotate(-90 12 ${top + height / 2})`, 'text-anchor': 'middle'}, 'Normalised magnitude'));
+    if (kind !== 'late') {
+      for (const [offset, label, secondary] of [[0, 'Fast', false], [88, 'Slow', true]]) {
+        svg.appendChild(svgEl('line', {x1: left + offset, y1: 11, x2: left + offset + 23, y2: 11,
+          class: `legend-line${secondary ? ' secondary' : ''}`, stroke: colour}));
+        svg.appendChild(svgEl('text', {x: left + offset + 30, y: 15}, label));
+      }
+    }
+    // Clip true log-magnitude paths rather than clamping small values to a
+    // false flat floor. A unique clip ID isolates each plot.
+    const clipId = `${svg.id}-magnitude-clip`;
+    const defs = svgEl('defs');
+    const clip = svgEl('clipPath', {id: clipId});
+    clip.appendChild(svgEl('rect', {x: left, y: top, width, height}));
+    defs.appendChild(clip); svg.appendChild(defs);
+    const curveGroup = svgEl('g', {'clip-path': `url(#${clipId})`});
+    svg.appendChild(curveGroup);
+    paths = orders.map((_, i) => {
+      const path = svgEl('path', {class: `response-line${i ? ' secondary' : ''}`, stroke: colour});
+      curveGroup.appendChild(path);
+      return path;
+    });
+    previousWidth = W;
+    previousMin = previousMax = previousTau = null;
+  }
+
+  function updateAxis(range) {
+    const ticks = frequencyTicks(range, geometry);
+    while (tickNodes.length < ticks.length) {
+      const line = svgEl('line', {class: 'grid'});
+      const label = svgEl('text', {'text-anchor': 'middle', y: H - 19, class: 'frequency-tick'});
+      tickGroup.appendChild(line); tickGroup.appendChild(label);
+      tickNodes.push({line, label});
+    }
+    tickNodes.forEach((nodes, i) => {
+      const tick = ticks[i];
+      if (!tick) {
+        nodes.line.setAttribute('display', 'none');
+        nodes.label.setAttribute('display', 'none');
+        return;
+      }
+      nodes.line.removeAttribute('display');
+      for (const [name, value] of Object.entries({x1: tick.x, x2: tick.x,
+        y1: geometry.top, y2: geometry.top + geometry.height})) nodes.line.setAttribute(name, String(value));
+      nodes.label.setAttribute('x', String(tick.x));
+      nodes.label.textContent = tick.text;
+      if (tick.showLabel) nodes.label.removeAttribute('display');
+      else nodes.label.setAttribute('display', 'none');
+    });
+    const count = Math.max(180, Math.min(480, Math.ceil(geometry.width)));
+    const logMin = Math.log10(range.min), logSpan = Math.log10(range.max) - logMin;
+    frequencySamples = Array.from({length: count + 1}, (_, i) => ({
+      frequency: 10 ** (logMin + i / count * logSpan),
+      x: geometry.left + i / count * geometry.width
+    }));
+  }
+
+  function response(n, tauMs, range) {
+    const peakX = kind === 'late' ? FREQUENCY_LATE_CORNER_X
+      : n === 6 ? FREQUENCY_FAST_PEAK_X : FREQUENCY_SLOW_PEAK_X;
+    const featureFrequency = peakX / (2 * Math.PI * tauMs / 1000);
+    const logMin = Math.log10(range.min), logSpan = Math.log10(range.max) - logMin;
+    const extra = featureFrequency > range.min && featureFrequency < range.max ? {
+      frequency: featureFrequency,
+      x: geometry.left + (Math.log10(featureFrequency) - logMin) / logSpan * geometry.width
+    } : null;
+    const pieces = [];
+    let inserted = false;
+    function append(point) {
+      const magnitude = frequencyMagnitude(kind, n, point.frequency, tauMs);
+      const logMagnitude = Math.log10(Math.max(Number.MIN_VALUE, magnitude));
+      const y = geometry.top + (geometry.logYMax - logMagnitude) /
+        (geometry.logYMax - geometry.logYMin) * geometry.height;
+      pieces.push(`${pieces.length ? 'L' : 'M'}${point.x.toFixed(3)} ${y.toFixed(3)}`);
+    }
+    for (const point of frequencySamples) {
+      if (extra && !inserted && extra.frequency < point.frequency) {
+        append(extra); inserted = true;
+      }
+      append(point);
+    }
+    return pieces.join(' ');
+  }
+
+  return {
+    update(tauMs, range) {
+      if (!(Number.isFinite(tauMs) && tauMs > 0 && range && Number.isFinite(range.min)
+        && Number.isFinite(range.max) && range.min > 0 && range.max > range.min)) return;
+      const W = Math.max(240, Math.round(svg.getBoundingClientRect().width || 520));
+      if (W !== previousWidth) layout(W);
+      const axisChanged = previousMin !== range.min || previousMax !== range.max;
+      if (axisChanged) updateAxis(range);
+      if (axisChanged || previousTau !== tauMs) {
+        orders.forEach((n, i) => paths[i].setAttribute('d', response(n, tauMs, range)));
+      }
+      previousMin = range.min; previousMax = range.max;
+      previousTau = tauMs;
+    }
+  };
+}
+
+
 export function createModelInspector({getTuning}) {
   const details = document.getElementById('modelInspector');
+  const body = document.getElementById('modelInspectorBody');
   const schematic = document.getElementById('modelSchematic');
-  const visual = document.getElementById('visualFilterPlot');
-  const auditory = document.getElementById('auditoryFilterPlot');
-  const late = document.getElementById('lateFilterPlot');
-  const timeWindow = document.getElementById('modelTimeWindow');
-  if (!details || !schematic || !visual || !auditory || !late || !timeWindow) return {update() {}};
+  const timeSVGs = ['visualFilterPlot', 'auditoryFilterPlot', 'lateFilterPlot']
+    .map(id => document.getElementById(id));
+  const frequencySVGs = ['visualFrequencyPlot', 'auditoryFrequencyPlot', 'lateFrequencyPlot']
+    .map(id => document.getElementById(id));
+  const timeView = document.getElementById('inspectorTimeView');
+  const frequencyView = document.getElementById('inspectorFrequencyView');
+  if (![details, body, schematic, timeView, frequencyView,
+    ...timeSVGs, ...frequencySVGs].every(Boolean)) return {update() {}};
 
   buildSchematic(schematic);
-  const plots = [createPlot(visual, 'biphasic', COLOURS.visual),
-    createPlot(auditory, 'biphasic', COLOURS.auditory), createPlot(late, 'late', COLOURS.late)];
+  const kinds = ['biphasic', 'biphasic', 'late'];
+  const colours = [COLOURS.visual, COLOURS.auditory, COLOURS.late];
+  const plots = timeSVGs.map((svg, i) => createPlot(svg, kinds[i], colours[i]));
+  const frequencyPlots = frequencySVGs.map((svg, i) => createFrequencyPlot(svg, kinds[i], colours[i]));
   const labels = ['schematicTauV', 'schematicTauA', 'schematicTauLateV', 'schematicTauLateA']
     .map(id => document.getElementById(id));
-  // Choose the initial disclosure state once; subsequent user choices survive resizing.
-  if (!details.dataset.userToggled) details.open = !window.matchMedia('(max-width:760px)').matches;
+  const compactLayout = window.matchMedia('(max-width:900px)');
+  // Native <details> starts closed in the HTML on every screen. Opening it
+  // before this module finishes loading, or resizing later, retains user choice.
   details.dataset.ready = 'true';
+  body.dataset.domain = frequencyView.checked ? 'frequency' : 'time';
   let pending = null, renderedKey = '', frame = 0, layoutDirty = true;
 
   function draw() {
     frame = 0;
     if (!pending || !details.open || document.hidden || (pending.key === renderedKey && !layoutDirty)) return;
     const {v, a, late: l, key} = pending;
-    const timeMax = niceCeil(Math.max(30 * v, 30 * a, 10 * l));
+    const earlyTail = Math.max(KERNELS.fast.tail, KERNELS.slow.tail);
+    const timeMax = niceCeil(Math.max(earlyTail * v, earlyTail * a, KERNELS.late.tail * l));
+    const range = frequencyRange(v, a, l);
     if (key !== renderedKey) {
       labels[0].textContent = `τV = ${fmt(v)} ms`;
       labels[1].textContent = `τA = ${fmt(a)} ms`;
@@ -309,12 +538,14 @@ export function createModelInspector({getTuning}) {
         label.textContent = lateText;
         label.setAttribute('font-size', String(Math.max(10, 12 - Math.max(0, lateText.length - 15) * 0.5)));
       }
-      const seconds = timeMax >= 1000;
-      timeWindow.textContent = `Shared time axis: 0–${fmt(timeMax / (seconds ? 1000 : 1))} ${seconds ? 's' : 'ms'}`;
     }
-    plots[0].update(v, timeMax, 'τV');
-    plots[1].update(a, timeMax, 'τA');
-    plots[2].update(l, timeMax, 'τAV');
+    const values = [v, a, l], symbols = ['τV', 'τA', 'τAV'];
+    if (!compactLayout.matches || body.dataset.domain === 'time') {
+      plots.forEach((plot, i) => plot.update(values[i], timeMax, symbols[i]));
+    }
+    if (!compactLayout.matches || body.dataset.domain === 'frequency') {
+      frequencyPlots.forEach((plot, i) => plot.update(values[i], range));
+    }
     renderedKey = key;
     layoutDirty = false;
   }
@@ -339,14 +570,21 @@ export function createModelInspector({getTuning}) {
     if (details.open) layoutDirty = true;
     visibilityChanged();
   });
-  document.addEventListener('visibilitychange', visibilityChanged);
   const resizePlots = () => {layoutDirty = true; schedule();};
+  const selectDomain = () => {
+    body.dataset.domain = frequencyView.checked ? 'frequency' : 'time';
+    resizePlots();
+  };
+  timeView.addEventListener('change', selectDomain);
+  frequencyView.addEventListener('change', selectDomain);
+  document.addEventListener('visibilitychange', visibilityChanged);
   if (typeof ResizeObserver === 'function') {
     const observer = new ResizeObserver(resizePlots);
-    for (const svg of [visual, auditory, late]) observer.observe(svg);
+    for (const svg of [...timeSVGs, ...frequencySVGs]) observer.observe(svg);
   } else {
     window.addEventListener('resize', resizePlots);
   }
+  compactLayout.addEventListener?.('change', resizePlots);
   update(getTuning());
   return {update};
 }
