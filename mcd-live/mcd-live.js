@@ -6,13 +6,15 @@ window.getMCDUsageDiagnostics=()=>usage.status();
 import {DEFAULTS,VERSION,MAX_PIXELS,clamp,delaySeconds,geometry,greyPixels16,SceneCutDetector,meanAbsoluteDifference,visualTraceSample,averageVisualChanges,defaultDisplaySettings,FrameHistory,AudioHistory,movieRms,responseStrength} from './signal-utils.js?v=fast-engine-9';
 import {correlationLUT,lagLUTs,gradientCSS,PALETTE_SIZE} from './mcd-palettes.js?v=fast-engine-9';
 import {MovieAudioOutput,DelayedVideoPreview} from './playback-timing.js?v=playback-8';
-import {listExampleMovies,isExampleMovieName,exampleMovieLabel,exampleMovieURL} from './example-movies.js?v=example-catalogue-14';
+import {listExampleMovies,isExampleMovieName,exampleMovieLabel,exampleMovieURL} from './example-movies.js?v=example-catalogue-18';
 import {parseYouTubeURL,youtubeSupport,acquireYouTubeTab} from './youtube-input.js?v=youtube-capture-15';
 import {YouTubePlayer} from './youtube-player.js?v=youtube-capture-15';
-const INTERFACE_VERSION='youtube-capture-15';
+import {createModelInspector} from './mcd-model-inspector.js?v=model-inspector-18';
+const INTERFACE_VERSION='model-inspector-18';
 import {chooseProcessingFrame} from './frame-scheduler.js?v=fast-engine-9';
 const CUT_SENSITIVITY=50;
 const $=id=>document.getElementById(id);
+let modelInspector=null;
 
 // UI only: reveal video-processing controls on demand. No timing/model changes.
 const downsamplingDetails=$('downsamplingDetails');
@@ -237,6 +239,7 @@ function updateGeometryLabels(){
 }
 function updateControls(){
   const p=tuning();
+  modelInspector?.update(p);
   updateTemporalPresetButtons(p);
   $('readScale').textContent=`${num(p.scale)}×`;
   $('effectiveV').textContent=num(p.v*p.scale);$('effectiveA').textContent=num(p.a*p.scale);$('effectiveLate').textContent=num(p.late*p.scale);
@@ -1069,7 +1072,7 @@ window.addEventListener('resize',drawTraces);
 window.addEventListener('pagehide',()=>{cancelExampleDownload();stop(false);});
 navigator.mediaDevices?.addEventListener?.('devicechange',refreshDevices);
 window.getMCDDiagnostics=()=>({version:INTERFACE_VERSION,youtube:{supported:youtubeSupport().supported,cropped:!!youtubeCapture?.cropped,audio:!!audioTrack&&mode==='youtube',currentTabVerified:!!youtubeCapture?.currentTabVerified,valid:!!youtubeCapture?.isValid(),playerState:youtubeState,playerReady:youtubePlayer.ready,capturedAudioReplayed:false,modelDelayOnly:true},engine:engineName,resyncs:metrics.resyncs,queueBacklog,meanComputeMs:metrics.compute.length?metrics.compute.reduce((a,b)=>a+b,0)/metrics.compute.length:0,meanRenderMs:metrics.render.length?metrics.render.reduce((a,b)=>a+b,0)/metrics.render.length:0,playback:{mode,automatic:mode==='movie',delayScope:mode==='movie'?'playback-and-model':'model-inputs-only',audio:movieAudioOutput.status(),video:delayedPreview.status(),draining:!!movieTail},phase,running,starting,mode,moviePaused,seekActive,sourceKind:mode==='live'?'live':mode==='youtube'?'youtube-tab':movie?.builtInChart?'synchrony-chart':movie?.exampleFilename?'example-movie':'local-movie',position:mode==='youtube'?youtubePlayer.time():video.currentTime,duration:mode==='movie'?(movie?.duration||0):0,modelReady,busy,geometry:{...g},display:{corr:{palette:'violet',scale:$('scaleCorr').value,gainDb:+$('gainCorr').value},lag:{palette:'blue-orange',scale:$('scaleLag').value,gainDb:+$('gainLag').value}},tuning:tuning(),temporalPreset:activeTemporalPreset(),delay:+$('avDelay').value,loopCount,steps:lastStateSteps,resetCount,detectedCuts:metrics.detectedCuts,suppressedCuts:metrics.suppressedCuts,cutSuppression:cutsEnabled(),cutSensitivity:CUT_SENSITIVITY,lastCut:lastCutDetail?{...lastCutDetail}:null,cutWindows:cutEvents.map(e=>({start:e.start,end:e.end,t:e.t,kind:e.kind})),captured:metrics.captured,processed:metrics.processed,skipped:metrics.skipped,rms:lastRms,audioCoverage,actualVideoLag,lastTrace:traceData[traceData.length-1]||null,tracePoints:traceData.length,visualTraceGaps:traceData.filter(p=>!Number.isFinite(p.v[0])).length,visualTraceSamples:traceData.filter(p=>Number.isFinite(p.v[0])&&p.v[0]>0).length,movieChannels:movie?.envelope.channels||null,visualTracePeak:tracePeaks[0],recentVisualTrace:traceData.map(p=>({t:p.t,sourceT:p.sourceT,previousDifferenceT:p.previousDifferenceT,value:Number.isFinite(p.v[0])?p.v[0]:null}))});
-makeWorker();$('movieCutControls').hidden=true;restoreDisplaySettings();updateControls();updatePalettes();setMirroring();refreshDevices();
+makeWorker();$('movieCutControls').hidden=true;restoreDisplaySettings();modelInspector=createModelInspector({getTuning:tuning});updateControls();updatePalettes();setMirroring();refreshDevices();
 void populateExampleMovies();
 initialiseCore(requestedGeometry()).then(()=>{
   const requested=new URLSearchParams(window.location.search).get('example');

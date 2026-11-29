@@ -1,0 +1,112 @@
+:root{
+  --mcd-visual-filter:#2f6fb3;
+  --mcd-auditory-filter:#c66a1d;
+  --mcd-late-filter:#7651a8;
+}
+
+.browser-recommendation{
+  display:inline;
+  color:var(--muted);
+}
+
+/* Reversible explanatory panel. Remove this stylesheet, the matching HTML block,
+   and the mcd-model-inspector.js import to restore the previous interface. */
+.model-inspector{
+  margin:16px 0;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:#fff;
+  overflow:hidden;
+}
+.model-inspector>summary{
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:14px;
+  min-height:44px;
+  padding:10px 13px;
+  cursor:pointer;
+  list-style:none;
+  font-weight:700;
+}
+.model-inspector>summary::-webkit-details-marker{display:none}
+.model-inspector>summary::before{content:"▸";flex:0 0 auto;font-size:.86em;color:var(--accent)}
+.model-inspector[open]>summary::before{content:"▾"}
+.model-inspector-summary-title{margin-right:auto}
+.model-inspector-summary-note{font-size:.72rem;font-weight:400;color:var(--muted);text-align:right}
+.model-inspector>summary:focus-visible{outline:3px solid #72a8e0;outline-offset:-3px}
+.model-inspector-body{
+  display:grid;
+  grid-template-columns:minmax(0,340px) minmax(0,1fr);
+  gap:18px;
+  padding:0 13px 12px;
+  border-top:1px solid var(--line);
+}
+.model-inspector-section{min-width:0;padding-top:10px}
+.model-inspector-heading{
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:5px 10px;
+  margin:0 0 8px;
+}
+.model-inspector-heading h2{margin:0;font-size:.92rem}
+.model-inspector-heading output{font-size:.7rem;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.model-schematic-wrap{
+  border:1px solid #e5eaf1;
+  border-radius:8px;
+  background:#fff;
+  padding:6px;
+}
+#modelSchematic{display:block;width:100%;height:auto;max-width:326px;margin-inline:auto;aspect-ratio:600/1010}
+.response-section{display:block}
+.filter-plots{display:grid;gap:8px;grid-template-rows:repeat(3,auto)}
+.filter-plot-card{display:flex;flex-direction:column;justify-content:center;border:1px solid #e5eaf1;border-radius:8px;background:#fff;padding:5px 8px 2px;min-width:0}
+.filter-plot-card h3{margin:0 0 2px;font-size:.76rem;line-height:1.25}
+.filter-plot-card.visual h3{color:var(--mcd-visual-filter)}
+.filter-plot-card.auditory h3{color:var(--mcd-auditory-filter)}
+.filter-plot-card.late h3{color:var(--mcd-late-filter)}
+.filter-plot{display:block;width:100%;height:150px}
+.filter-plot text{font-family:inherit;fill:#697386;font-size:11px}
+.filter-plot .axis{stroke:#aeb8c7;stroke-width:1}
+.filter-plot .grid{stroke:#e7ebf1;stroke-width:1}
+.filter-plot .zero{stroke:#c5ccd6;stroke-width:1}
+.filter-plot .visual-line{stroke:var(--mcd-visual-filter)}
+.filter-plot .auditory-line{stroke:var(--mcd-auditory-filter)}
+.filter-plot .late-line{stroke:var(--mcd-late-filter)}
+.filter-plot .response-line{fill:none;stroke-width:2.2;vector-effect:non-scaling-stroke}
+.filter-plot .response-line.secondary{stroke-dasharray:5 4;stroke-width:1.8}
+.filter-plot .legend-line{stroke-width:2.2}
+.filter-plot .legend-line.secondary{stroke-dasharray:5 4;stroke-width:1.8}
+
+/* Native range inputs keep their behaviour; colour links each track and value
+   to its plot, while all slider titles use black text. */
+.model-panel .label-row label{color:#000}
+.model-panel .filter-visual .number-unit,
+.model-panel .filter-visual input[type=number],
+.model-panel .effective-visual b{color:var(--mcd-visual-filter)}
+.model-panel .filter-auditory .number-unit,
+.model-panel .filter-auditory input[type=number],
+.model-panel .effective-auditory b{color:var(--mcd-auditory-filter)}
+.model-panel .filter-late .number-unit,
+.model-panel .filter-late input[type=number],
+.model-panel .effective-late b{color:var(--mcd-late-filter)}
+.model-panel .filter-visual input[type=range]{accent-color:var(--mcd-visual-filter)}
+.model-panel .filter-auditory input[type=range]{accent-color:var(--mcd-auditory-filter)}
+.model-panel .filter-late input[type=range]{accent-color:var(--mcd-late-filter)}
+.model-panel .filter-visual input[type=number],
+.model-panel .filter-auditory input[type=number],
+.model-panel .filter-late input[type=number]{font-weight:700}
+
+@media(max-width:760px){
+  .model-inspector-body{grid-template-columns:minmax(0,1fr)}
+  .model-schematic-wrap{width:100%;max-width:340px;margin-inline:auto}
+  .model-inspector-summary-note{display:none}
+}
+@media(max-width:420px){
+  .model-inspector{margin:12px 0}
+  .model-inspector>summary{padding:9px 11px;font-size:.84rem}
+  .model-inspector-body{padding:0 10px 11px;gap:10px}
+  .filter-plot-card{padding-inline:5px}
+}
