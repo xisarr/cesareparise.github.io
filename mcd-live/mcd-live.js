@@ -9,8 +9,8 @@ import {MovieAudioOutput,DelayedVideoPreview} from './playback-timing.js?v=playb
 import {listExampleMovies,isExampleMovieName,exampleMovieLabel,exampleMovieURL} from './example-movies.js?v=example-catalogue-18';
 import {parseYouTubeURL,youtubeSupport,acquireYouTubeTab} from './youtube-input.js?v=youtube-capture-15';
 import {YouTubePlayer} from './youtube-player.js?v=youtube-capture-15';
-import {createModelInspector} from './mcd-model-inspector.js?v=model-inspector-20';
-const INTERFACE_VERSION='model-inspector-20';
+import {createModelInspector} from './mcd-model-inspector.js?v=model-inspector-22';
+const INTERFACE_VERSION='model-inspector-22';
 import {chooseProcessingFrame} from './frame-scheduler.js?v=fast-engine-9';
 const CUT_SENSITIVITY=50;
 const $=id=>document.getElementById(id);
@@ -88,7 +88,7 @@ let youtubeCapture=null,youtubeState=-1,youtubeSegmentReady=false,youtubeSegment
 const youtubePlayer=new YouTubePlayer($('youtubePlayer'),{
   onState:handleYouTubeState,
   onError:error=>{if(mode==='youtube'&&(running||starting))fail(error);else if(mode==='youtube')setYouTubeStatus(error.message,true);},
-  onAutoplayBlocked:()=>{if(mode==='youtube')setYouTubeStatus('Tab sharing is ready. Press Play in the YouTube player; your browser blocked automatic playback.');}
+  onAutoplayBlocked:handleYouTubeAutoplayBlocked
 });
 const delayedPreview=new DelayedVideoPreview($('playbackCanvas'));
 let movieTail=null;
@@ -98,6 +98,7 @@ const cutCanvas=document.createElement('canvas'),cutContext=cutCanvas.getContext
 const cutDetector=new SceneCutDetector();
 let cutEvents=[],lastCutDetail=null,seekActive=false,seekResume=false,seekSerial=0,seekCommitTimer=null,seekResetPromise=null;
 let moviePaused=false,pauseStarted=0,lastDisplayedMediaTime=0;
+let playbackActionSerial=0,moviePlaybackPending=false,youtubePlaybackTarget=null,youtubePlaybackTimer=null;
 
 const frameHistory=new FrameHistory(1.2),audioHistory=new AudioHistory(3);
 const TRACE_SECONDS=10,TRACE_CAPACITY=2400,LIVE_LOOKBACK=.05;
@@ -191,6 +192,7 @@ function runButton(){
   b.hidden=mode==='youtube'&&!starting&&!running;
   b.dataset.running=String(running);b.setAttribute('aria-pressed',String(running));
   b.textContent=starting?'Cancel start':running?'Stop demo':mode==='movie'?'Start movie':mode==='youtube'?'Share tab & start':'Start live demo';
+  updateMovieTransport();
 }
 function callCore(type,data={},transfer=[]){
   const id=++requestId;
@@ -339,8 +341,8 @@ function setYouTubeStatus(message,error=false){
 function youtubeProcessingStatus(){
   if(youtubeState===1)return 'YouTube tab processing';
   if(youtubeState===3)return 'YouTube buffering — analysis waiting';
-  if(youtubeState===0)return 'YouTube ended — choose Play or seek in the player';
-  return 'YouTube paused — press Play in the player';
+  if(youtubeState===0)return 'YouTube ended — press Play to replay';
+  return 'YouTube paused — press Play';
 }
 function youtubeCaptureIssue(){
   if(youtubeCapture?.videoTrack.muted)return 'Captured video is interrupted. Keep the YouTube player visible in this tab.';
@@ -350,11 +352,23 @@ function youtubeCaptureIssue(){
 }
 function handleYouTubeState(state,previous){
   youtubeState=state;youtubeTimeSample=null;
+  if(youtubePlaybackTarget!==null&&
+     (state===youtubePlaybackTarget||youtubePlaybackTarget===1&&state===3||state===0)){
+    clearTimeout(youtubePlaybackTimer);youtubePlaybackTimer=null;youtubePlaybackTarget=null;
+  }
+  updateMovieTransport();
   if(mode!=='youtube'||!running)return;
+  if(state===1)setYouTubeStatus('Sharing this tab’s audio and player region. Use Play/Pause below, or the YouTube player to seek.');
   // Pause/buffering/seeking starts a fresh segment. Browser capture uses its
   // own clock; the embed's approximate playhead is not a model timestamp.
   if(state!==previous)void resetYouTubeSegment();
   setStatus(youtubeProcessingStatus(),state===1?'live':'idle');
+}
+function handleYouTubeAutoplayBlocked(){
+  if(mode!=='youtube')return;
+  clearTimeout(youtubePlaybackTimer);youtubePlaybackTimer=null;youtubePlaybackTarget=null;
+  updateMovieTransport();
+  setYouTubeStatus('Tab sharing is ready. Press Play below or in the YouTube player; your browser blocked automatic playback.');
 }
 async function resetYouTubeSegment(){
   if(mode!=='youtube'||!running)return;
@@ -611,6 +625,7 @@ function releaseLive(){
 }
 function stop(message=true){
   usage.breakActivity();
+  cancelPlaybackAction();
   session++;epoch++;seekSerial++;seekActive=false;seekResume=false;moviePaused=false;clearTimeout(seekCommitTimer);running=false;starting=false;phase='idle';busy=false;
   if(frameCallback!==null){if(frameCallbackIsTimer)clearTimeout(frameCallback);else video.cancelVideoFrameCallback(frameCallback);frameCallback=null;}
   if(raf!==null){cancelAnimationFrame(raf);raf=null;}
@@ -730,7 +745,7 @@ async function start(){
     starting=false;running=true;moviePaused=false;phase='running';metrics.startWall=performance.now()/1000;updateMovieTransport();
     if(mode==='youtube'){
       youtubeSegmentReady=true;
-      setYouTubeStatus('Sharing this tab’s audio and player region. Use the YouTube player to play, pause or seek.');
+      setYouTubeStatus('Sharing this tab’s audio and player region. Use Play/Pause below, or the YouTube player to seek.');
       youtubePlayer.play();
     }
     $('sourceHint').hidden=true;runButton();setStatus(mode==='movie'?'Movie processing':mode==='youtube'?youtubeProcessingStatus():'Live processing','live');
@@ -924,34 +939,87 @@ function formatMovieTime(t){
 }
 function updateMovieTransport(){
   const ready=mode==='movie'&&!!movie&&!movieLoading;
-  $('movieTransport').hidden=mode!=='movie';
-  const slider=$('movieSeek');slider.disabled=!ready||starting;
+  const isYouTube=mode==='youtube';
+  $('movieTransport').hidden=mode!=='movie'&&!isYouTube;
+  const slider=$('movieSeek');slider.hidden=isYouTube;
+  $('movieSeekTime').hidden=isYouTube;
+  slider.disabled=!ready||starting||moviePlaybackPending;
   slider.max=ready?String(movie.duration):'1';
   if(!seekActive)slider.value=ready?String(clamp(video.currentTime,0,movie.duration)):'0';
   const t=ready?+slider.value:0;
   $('movieSeekTime').textContent=`${formatMovieTime(t)} / ${formatMovieTime(ready?movie.duration:0)}`;
   slider.setAttribute('aria-valuetext',`${formatMovieTime(t)} of ${formatMovieTime(ready?movie.duration:0)}`);
-  $('pauseMovie').disabled=!ready||!running||starting||seekActive||!!movieTail;
-  $('pauseMovie').textContent=moviePaused?'Resume':'Pause';
+  const pendingAction=moviePlaybackPending||youtubePlaybackTarget!==null;
+  const playing=isYouTube?youtubeState===1||youtubeState===3:
+    running&&!moviePaused&&!video.paused&&!video.ended;
+  const button=$('pauseMovie');
+  button.disabled=starting||pendingAction||(isYouTube?
+    !running||!youtubePlayer.ready:
+    !ready||!running&&!modelReady||seekActive||!!movieTail);
+  button.textContent=playing?'Pause':'Play';
+  button.setAttribute('aria-label',`${playing?'Pause':'Play'} ${isYouTube?'YouTube video':'movie'}`);
+  button.setAttribute('aria-busy',String(pendingAction));
+}
+function cancelPlaybackAction(){
+  playbackActionSerial++;moviePlaybackPending=false;youtubePlaybackTarget=null;
+  clearTimeout(youtubePlaybackTimer);youtubePlaybackTimer=null;
 }
 function cancelScheduling(){
   if(frameCallback!==null){if(frameCallbackIsTimer)clearTimeout(frameCallback);else video.cancelVideoFrameCallback(frameCallback);frameCallback=null;}
   if(raf!==null){cancelAnimationFrame(raf);raf=null;}
 }
 async function pauseOrResumeMovie(){
+  if(starting||moviePlaybackPending||youtubePlaybackTarget!==null)return;
+  if(mode==='youtube'){
+    if(!running||!youtubePlayer.ready)return;
+    usage.breakActivity();
+    const token=session,action=++playbackActionSerial;
+    const target=youtubeState===1||youtubeState===3?2:1;
+    youtubePlaybackTarget=target;updateMovieTransport();
+    try{
+      if(target===2)youtubePlayer.pause();
+      else {
+        // Keep capture running while paused. If the browser suspended its
+        // audio context, restore it in this Play gesture and realign its clock.
+        if(audioContext&&audioContext.state!=='running'){
+          await audioContext.resume();
+          if(token!==session||action!==playbackActionSerial||mode!=='youtube'||!running)return;
+          if(audioContext.state!=='running')throw new Error('Tab-audio processing could not resume. Stop and share the tab again.');
+          audioClockOffset=performance.now()/1000-audioContext.currentTime-sessionStart;
+        }
+        youtubePlayer.play();
+      }
+      if(!youtubePlayer.ready)throw new Error('The YouTube player is unavailable. Stop and share the tab again.');
+      // The iframe reports its actual state asynchronously. Suppress duplicate
+      // commands until that event, while allowing a retry if no event arrives.
+      if(token===session&&action===playbackActionSerial&&youtubePlaybackTarget!==null){
+        youtubePlaybackTimer=setTimeout(()=>{
+          if(token!==session||action!==playbackActionSerial)return;
+          youtubePlaybackTarget=null;youtubePlaybackTimer=null;updateMovieTransport();
+          setYouTubeStatus('Playback did not respond. Try Play/Pause again or use the YouTube player.');
+        },3000);
+      }
+    }catch(e){if(token===session&&action===playbackActionSerial)fail(e);}
+    return;
+  }
+  if(mode!=='movie'||!movie||movieLoading||seekActive||movieTail)return;
+  if(!running){if(modelReady)await start();return;}
   usage.breakActivity();
-  if(mode!=='movie'||!movie||!running||starting||seekActive)return;
-  if(!moviePaused){
+  if(!moviePaused&&!video.paused&&!video.ended){
     moviePaused=true;pauseStarted=performance.now()/1000;phase='paused';
     video.pause();movieAudioOutput.pause();cancelScheduling();setStatus('Movie paused');if(mapsDirty)paintMaps();drawTraces();
   }else{
-    const token=session;
-    try{await movieAudioOutput.resume(+$('avDelay').value,$('hearMovie').checked);if(token!==session)return;
-      await video.play();if(token!==session)return;
-      metrics.startWall+=Math.max(0,performance.now()/1000-pauseStarted);
+    const token=session,action=++playbackActionSerial,seekTicket=seekSerial;
+    const wasPaused=moviePaused;
+    moviePlaybackPending=true;cancelScheduling();updateMovieTransport();
+    const current=()=>token===session&&action===playbackActionSerial&&seekTicket===seekSerial&&mode==='movie'&&running&&!seekActive;
+    try{const resumed=await movieAudioOutput.resume(+$('avDelay').value,$('hearMovie').checked);if(!current()||resumed===false)return;
+      await video.play();if(!current())return;
+      if(wasPaused)metrics.startWall+=Math.max(0,performance.now()/1000-pauseStarted);
       moviePaused=false;phase='running';setStatus('Movie processing','live');
       scheduleFrame();raf=requestAnimationFrame(animationTick);
-    }catch(e){if(token===session)fail(e);}
+    }catch(e){if(current())fail(e);}
+    finally{if(action===playbackActionSerial){moviePlaybackPending=false;updateMovieTransport();}}
   }
   updateMovieTransport();
 }
@@ -959,6 +1027,7 @@ function beginMovieSeek(){
   usage.breakActivity();
   if(mode!=='movie'||!movie||movieLoading||starting||!modelReady)return false;
   if(seekActive)return true;
+  cancelPlaybackAction();
   seekActive=true;seekResume=running&&!moviePaused;seekSerial++;epoch++;busy=false;
   cancelScheduling();video.pause();movieAudioOutput.pause({flush:true});delayedPreview.clear();movieTail=null;$('stillCanvas').hidden=true;
   // Native worker replies sent before the seek are rejected by epoch/session.
@@ -1009,6 +1078,8 @@ $('movieSeek').addEventListener('pointerup',commitMovieSeek);
 $('movieSeek').addEventListener('pointercancel',commitMovieSeek);
 video.addEventListener('timeupdate',()=>{if(mode==='movie')updateMovieTransport();});
 video.addEventListener('loadeddata',()=>{if(mode==='movie')updateMovieTransport();});
+video.addEventListener('play',()=>{if(mode==='movie')updateMovieTransport();});
+video.addEventListener('pause',()=>{if(mode==='movie')updateMovieTransport();});
 
 $('toggleRun').addEventListener('click',()=>{if(running||starting)stop();else start();});
 $('loadYouTube').addEventListener('click',()=>{if(mode==='youtube')void start();});

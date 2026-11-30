@@ -101,14 +101,14 @@
 }
 #modelSchematic{display:block;width:100%;height:auto;max-width:326px;margin-inline:auto;aspect-ratio:600/1010}
 .response-section{display:block}
-.filter-plots{display:grid;gap:8px;grid-template-rows:repeat(3,178px)}
+.filter-plots{display:grid;gap:8px;grid-template-rows:repeat(3,199px)}
 .filter-plot-card{display:flex;flex-direction:column;justify-content:center;border:1px solid #e5eaf1;border-radius:8px;background:#fff;padding:5px 8px 2px;min-width:0}
-.filter-plot-card h3{margin:0 0 2px;font-size:.76rem;line-height:1.25}
+.filter-plot-card h3{margin:0 0 2px;font-size:.88rem;line-height:1.25}
 .filter-plot-card.visual h3{color:var(--mcd-visual-filter)}
 .filter-plot-card.auditory h3{color:var(--mcd-auditory-filter)}
 .filter-plot-card.late h3{color:var(--mcd-late-filter)}
-.filter-plot{display:block;width:100%;height:150px}
-.filter-plot text{font-family:inherit;fill:#697386;font-size:11px}
+.filter-plot{display:block;width:100%;height:170px}
+.filter-plot text{font-family:inherit;fill:#697386;font-size:13px;font-variant-numeric:tabular-nums}
 .filter-plot .axis{stroke:#aeb8c7;stroke-width:1}
 .filter-plot .grid{stroke:#e7ebf1;stroke-width:1}
 .filter-plot .zero{stroke:#c5ccd6;stroke-width:1}
@@ -155,3 +155,10 @@
   .model-inspector-body{padding:0 10px 11px;gap:10px}
   .filter-plot-card{padding-inline:5px}
 }
+
+/* Match the plot numerals and controls to the surrounding interface. */
+.model-panel .label-row {font-size:.85rem;}
+.model-panel .number-unit,.model-panel input[type=number] {font-size:.85rem;}
+.model-panel input[type=number] {width:75px;}
+.model-panel .effective {font-size:.8rem;}
+.model-panel .effective>span {font-size:.75rem;}

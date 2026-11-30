@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Interactive MCD · Cesare V. Parise</title>
 <link rel="icon" href="../favicon.ico">
-<link rel="stylesheet" href="mcd-live.css?v=model-inspector-20">
-<link rel="stylesheet" href="mcd-model-inspector.css?v=model-inspector-20">
+<link rel="stylesheet" href="mcd-live.css?v=model-inspector-22">
+<link rel="stylesheet" href="mcd-model-inspector.css?v=model-inspector-22">
 </head>
 <body>
 <header class="site-header"><nav aria-label="Website"><a class="brand" href="../index.html#home">Cesare V. Parise</a><a href="../index.html#model">← MCD model</a></nav></header>
@@ -90,10 +90,10 @@
         <canvas id="stillCanvas" hidden aria-hidden="true"></canvas>
         <div id="sourceHint" class="stage-hint">Start the camera or choose a movie</div>
       </div>
-      <p id="youtubePlaybackNote" class="caption" hidden>Use the YouTube player to play, pause and seek; keep it visible in this tab. The delay slider changes <strong>model inputs only</strong>; YouTube picture and sound playback retain their own timing. Audio input includes all sound from this tab; the microphone is not used. Captured audio is analysed without being replayed.</p>
-      <div id="movieTransport" class="movie-transport" hidden aria-label="Movie playback position">
+      <p id="youtubePlaybackNote" class="caption" hidden>Use Play/Pause below, or the YouTube player to seek; keep it visible in this tab. The delay slider changes <strong>model inputs only</strong>; YouTube picture and sound playback retain their own timing. Audio input includes all sound from this tab; the microphone is not used. Captured audio is analysed without being replayed.</p>
+      <div id="movieTransport" class="movie-transport" hidden aria-label="Video playback controls">
         <div class="movie-controls-row">
-          <button id="pauseMovie" type="button" disabled>Pause</button>
+          <button id="pauseMovie" type="button" disabled aria-label="Play movie">Play</button>
           <input id="movieSeek" type="range" min="0" max="1" step="0.01" value="0" disabled aria-label="Movie position" aria-valuetext="No movie loaded">
           <output id="movieSeekTime" for="movieSeek" aria-label="Current movie time and duration">0:00.0 / 0:00.0</output>
         </div>
@@ -199,7 +199,7 @@
     <div class="trace-row axis-row"><span class="trace-label">Elapsed time (s)</span><canvas id="timeAxis" aria-label="Elapsed time in seconds"></canvas><span></span></div>
   </div></section>
 
-  <p class="build-label">Build: <strong>model-inspector-20</strong></p>
+  <p class="build-label">Build: <strong>model-inspector-22</strong></p>
   <details class="technical-notes"><summary>Scientific and technical notes</summary><div>
     <p>The numerical engine is compiled C running as WebAssembly (SIMD where supported), implementing the continuous-time biphasic filters, unsigned transient energy, delayed multiplicative interactions, and correlation/lag outputs from the supplied <code>MCDq.m</code>. The default human temporal constants are 45 ms for the visual biphasic filters, 36.7 ms for the auditory biphasic filters, and 180 ms for the shared low-pass filter. The rat preset uses 10 ms for the visual biphasic filters, 10 ms for the auditory biphasic filters, and 138 ms for the shared low-pass filter. Each preset restores global scaling to 1× and clears filter states and traces without changing the imposed audiovisual delay or display settings.</p>
     <p>The impulse and frequency plots describe the continuous linear filter stages. Each impulse response is normalised independently to its absolute peak. For each modality, the fast and slow frequency-magnitude responses share the fast filter's peak as their reference, preserving relative gain; the low-pass magnitude response is normalised to its DC gain. For audition, frequency refers to modulation of the audio-envelope input. These graphs do not represent the complete nonlinear MCD or a calibration of camera, microphone or display timing.</p>
@@ -216,6 +216,6 @@
   </div></details>
 </main>
 <noscript><p>This interactive demo requires JavaScript and WebAssembly.</p></noscript>
-<script type="module" src="mcd-live.js?v=model-inspector-20"></script>
+<script type="module" src="mcd-live.js?v=model-inspector-22"></script>
 </body>
 </html>
